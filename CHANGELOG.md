@@ -20,6 +20,9 @@ and this project uses date-based releases.
 ### Removed
 - `granola-scoop` skill — removed from the collection
 
+### Fixed
+- `voiceprint` marketplace entry pointed at a missing `./plugins/voiceprint` path, so installing it failed
+
 ## [2026-02-25]
 
 ### Added
