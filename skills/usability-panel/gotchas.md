@@ -26,7 +26,7 @@ Someone edited `docs/icp.md` but `personas.md` still reflects the old version. T
 
 ## Screenshotting the wrong checkout
 
-Common dev ports (3000, 4000, 5173, 8000) are often taken by another project's server, or by another worktree of this repo on a different branch. The checkout check in `capture-ui.md` exists for this. A screenshot of the wrong branch makes the whole panel react to the wrong UI.
+Common dev ports (3000, 4000, 5173, 8000) are often taken by another project's server, or by another worktree of this repo on a different branch. A server can also run from the right repo but the wrong commit (a checkout on `main` while reviewing a PR). The checkout and revision checks in `capture-ui.md` exist for this. A screenshot of the wrong branch makes the whole panel react to the wrong UI.
 
 ## Panel narrowed too far
 

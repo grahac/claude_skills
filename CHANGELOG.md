@@ -8,6 +8,7 @@ and this project uses date-based releases.
 ## [Unreleased]
 
 ### Added
+- `usability-panel` skill: simulated usability review of a PR, branch, or spec. Drafts a human-confirmed ICP (`docs/icp.md`), keeps a 30-persona panel, picks the personas a feature would reach, captures screenshots from an already-running app or PR preview, and has a PM agent turn feedback into ranked themes and a ship/iterate/block verdict.
 - `content-hooks` skill for drafting social post openers and choosing X and LinkedIn formats.
 - `voiceprint-creator` skill — one-time extraction of personal email writing voice from the last 50 sent emails (Gmail / google-mcp / Microsoft 365), with human review and calibration passes. Packages the result as an installable Claude skill called `myvoiceprint` using `skill-creator`'s scripts (with a raw `SKILL.md` fallback when skill-creator isn't installed). Output works on claude.ai, Claude Code, and Cowork.
 - `product-naming` skill — generate brandable product/company names with real-time domain-availability checks and preliminary trademark guidance
