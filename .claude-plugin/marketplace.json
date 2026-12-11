@@ -7,6 +7,15 @@
     {
       "name": "voiceprint",
       "source": "./plugins/voiceprint"
+    },
+    {
+      "name": "content-hooks",
+      "source": "./",
+      "description": "Draft opening lines and choose post formats for X and LinkedIn.",
+      "author": {
+        "name": "Charlie Graham"
+      },
+      "skills": ["./skills/content-hooks"]
     }
   ]
 }
