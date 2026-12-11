@@ -1,6 +1,6 @@
 # Skills Map
 
-Quick reference for where everything lives. 20 skills across 7 categories.
+Quick reference for where everything lives. 21 skills across 7 categories.
 
 ## Skill Directory Convention
 
@@ -152,6 +152,13 @@ elixir-deps-check/
 ```
 
 ## Productivity
+
+### cowork `/cowork`
+Working principles for collaborating on writing, analysis, planning, and decisions.
+```
+cowork/
+  SKILL.md
+```
 
 ### suggest-skills `/suggest-skills`
 Mine recent Claude Code transcripts to surface candidate skills/plugins worth building. Spots repeated tasks, correction loops, and cross-project workflows.
