@@ -1,6 +1,6 @@
 # Skills Map
 
-Quick reference for where everything lives. 21 skills across 7 categories.
+Quick reference for where everything lives. 22 skills across 7 categories.
 
 ## Skill Directory Convention
 
@@ -141,6 +141,18 @@ Non-technical product-person summary of merged PRs and direct commits since a cu
 pr-recap/
   SKILL.md
   gotchas.md
+```
+
+### usability-panel `/usability-panel`
+ICP-derived simulated users (30-person panel, narrowed to who would hit the feature) react to a PR, branch, or spec; a PM aggregates themes and a ship/iterate/block verdict. Creates docs/icp.md and the persona panel on first run.
+```
+usability-panel/
+  SKILL.md
+  gotchas.md
+  references/icp-and-personas.md  # ICP sources/template, 30-persona allocation + diversity rules
+  references/capture-ui.md        # Per project type: find running app/server/preview, map diff to screens
+  references/panelist-prompt.md   # Prompt for each per-segment panel agent
+  references/pm-report.md         # Clustering, verdict rules, report template
 ```
 
 ### elixir-deps-check `/elixir-deps-check`
