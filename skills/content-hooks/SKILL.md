@@ -29,4 +29,4 @@ Use first person only for experiences or views the author has supplied. If the a
 
 ## Deliver
 
-Show the platform and chosen format when useful, then list the hooks. Add weighted counts beside X hooks and finished posts when verified. Flag any evidence, names, or handles the author needs to check. Change only the opening when editing an existing draft unless the user asks for more. For an outline, use the selected format's sequence and make its main point clear.
+Show the platform and chosen format when useful, then list the hooks. Add weighted counts beside X hooks and finished posts, and mark any count a local counter did not verify as unverified. Flag any evidence, names, or handles the author needs to check. Change only the opening when editing an existing draft unless the user asks for more. For an outline, use the selected format's sequence and make its main point clear.
