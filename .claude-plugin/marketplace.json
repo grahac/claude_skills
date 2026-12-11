@@ -6,7 +6,12 @@
   "plugins": [
     {
       "name": "voiceprint",
-      "source": "./plugins/voiceprint"
+      "source": "./",
+      "description": "Capture your writing voice for email, LinkedIn, or longform content as an installable skill.",
+      "author": {
+        "name": "Charlie Graham"
+      },
+      "skills": ["./skills/voiceprint"]
     },
     {
       "name": "content-hooks",
