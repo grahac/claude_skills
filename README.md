@@ -1,10 +1,10 @@
 # Claude Code Skills
 
-Personal productivity skills for [Claude Code](https://claude.ai/claude-code) — tools for development, meetings, writing, and security.
+Personal productivity skills by Charlie Graham for [Claude Code](https://claude.ai/claude-code) and other Agent Skills-compatible runtimes.
 
 ## Installation
 
-**Download a single skill** — grab a `.skill` bundle from the [latest release](https://github.com/grahac/claude_skills/releases/latest) or build it from source using the instructions below. Then:
+**Download a single skill** — grab any `.skill` bundle from the [latest release](https://github.com/grahac/claude_skills/releases/latest) (every skill is linked individually in the table below), then:
 
 - **claude.ai (web/desktop):** upload via skill settings
 - **Cowork:** drop the file into your Cowork skills directory
@@ -22,7 +22,7 @@ git clone https://github.com/grahac/claude_skills.git ~/.claude/skills/claude_sk
 
 ## Skills
 
-The tables link to release bundles or local build instructions. Skill names with a detailed write-up further down link to that section.
+Every skill below links to its downloadable `.skill` bundle (always the newest release). Skill names with a detailed write-up further down link to that section.
 
 ### Product & Marketing
 
@@ -31,7 +31,7 @@ The tables link to release bundles or local build instructions. Skill names with
 | [hyperslide](#hyperslide) — polished single-file HTML slide decks | [⬇ hyperslide.skill](https://github.com/grahac/claude_skills/releases/latest/download/hyperslide.skill) |
 | [website-extractor](#website-extractor) — extract a site's content + design for a rewrite | [⬇ website-extractor.skill](https://github.com/grahac/claude_skills/releases/latest/download/website-extractor.skill) |
 | [marketing-copywriter](#marketing-copywriter) — landing pages, emails, ads, messaging | [⬇ marketing-copywriter.skill](https://github.com/grahac/claude_skills/releases/latest/download/marketing-copywriter.skill) |
-| [content-hooks](#content-hooks) — social post openers and formats for X and LinkedIn | [Build the .skill bundle](#build-content-hooks) |
+| [content-hooks](#content-hooks) — social post openers and formats for X and LinkedIn | [⬇ content-hooks.skill](https://github.com/grahac/claude_skills/releases/latest/download/content-hooks.skill) |
 | [innovate](#innovate) — the single highest-leverage addition to a plan | [⬇ innovate.skill](https://github.com/grahac/claude_skills/releases/latest/download/innovate.skill) |
 | [nanobanana](#nanobanana) — photo-realistic image generation via Gemini | [⬇ nanobanana.skill](https://github.com/grahac/claude_skills/releases/latest/download/nanobanana.skill) |
 | [appstore-images](#appstore-images) — device-framed App Store preview screens | [⬇ appstore-images.skill](https://github.com/grahac/claude_skills/releases/latest/download/appstore-images.skill) |
@@ -156,10 +156,6 @@ Drafts opening lines for X posts, threads, and LinkedIn posts. It uses 50 hook p
 **Invoke** `/content-hooks` or ask for “X hooks for this” or “LinkedIn hooks for this draft.”
 
 **Marketplace** `/plugin install content-hooks@grahac-claude-plugins` after adding the marketplace. Invoke the installed plugin skill with `/content-hooks:content-hooks`.
-
-#### Build Content Hooks
-
-Run `bash script/package-skills.sh content-hooks` from the repo root to generate `dist/content-hooks.skill`.
 
 ---
 
