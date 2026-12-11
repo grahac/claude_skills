@@ -17,7 +17,7 @@ You are running part of a simulated usability panel. You will voice {{N}} fictio
 
 ## Material
 - UI copy and excerpts: {{quoted templates/components/spec text}}
-- Screenshots (open each with the Read tool): {{paths, or "none"}}
+- Screenshots (open and look at each image): {{paths, or "none"}}
 
 ## How to do this
 

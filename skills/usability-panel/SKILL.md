@@ -89,7 +89,9 @@ Follow `references/capture-ui.md`. It identifies the project type (web, mobile, 
 
 One agent per segment that has selected personas, at most 6 (merge the smallest if there are more). Fill `references/panelist-prompt.md` for each with: the change brief, the quoted UI excerpts, screenshot paths, the segment description from `docs/icp.md`, and **only the selected personas** from that segment.
 
-Launch all segment agents in a single message (`subagent_type: general-purpose`) and wait until every one has returned before Step 7. If an agent fails, re-run that segment once. If it fails again, report the missing personas in the caveats.
+Run the segments in parallel if the runtime supports subagents. In Claude Code, launch all of them in a single message with the Agent tool (`subagent_type: general-purpose`). In Codex or another runtime with subagents, use its equivalent. Wait until every segment has returned before Step 7. If one fails, re-run that segment once. If it fails again, report the missing personas in the caveats.
+
+Without subagents, run the segments yourself one at a time, using the filled prompt for each. Finish and record one segment's blocks before you read the next segment's personas, so the segments don't blur together. Say in the report caveats that the panel ran sequentially in one context.
 
 ### Step 7: PM synthesis
 
