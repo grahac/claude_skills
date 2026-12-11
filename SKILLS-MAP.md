@@ -1,6 +1,6 @@
 # Skills Map
 
-Quick reference for where everything lives. 19 skills across 7 categories.
+Quick reference for where everything lives. 20 skills across 7 categories.
 
 ## Skill Directory Convention
 
@@ -46,6 +46,16 @@ marketing-copywriter/
   references/voice-tone.md        # Tone calibration examples
   references/avoid-ai-patterns.md # AI words/patterns to avoid — check every time
   assets/copy-brief-template.md   # Fill out before writing any copy
+```
+
+### content-hooks `/content-hooks`
+Opening lines and post formats for X and LinkedIn.
+```
+content-hooks/
+  SKILL.md
+  references/hook-library.md       # 50 patterns across seven categories
+  references/x-formats.md          # Seven X formats and length rules
+  references/linkedin-formats.md   # Ten LinkedIn formats
 ```
 
 ### innovate `/innovate`
