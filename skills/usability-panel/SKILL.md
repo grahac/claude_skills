@@ -1,12 +1,21 @@
 ---
 name: usability-panel
 description: Run a simulated usability panel on a change. 30 fake users derived from the product's ICP react to a PR, branch diff, or plan/spec, and a PM aggregates their feedback into ranked themes, a segment breakdown, and a ship/iterate/block verdict. Creates the project's ICP (docs/icp.md) and persona panel on first run. Use when the user asks for a usability review, user panel, persona feedback, "what would users think of this change", or invokes /usability-panel. Report-only; never edits code.
-argument-hint: "[blank = current branch | PR number/URL | path to plan/spec] [url:<base-url> override] [panel:all] [icp:refresh] [personas:refresh]"
 ---
 
 # Usability Panel
 
 Simulated users from the product's ICP (a 30-person panel, narrowed to whoever would actually meet the feature) try a change, then a PM aggregates what they said. The output is a report. This skill never edits code, pushes, or starts servers.
+
+## Arguments
+
+`/usability-panel [target] [options]`
+
+- **target:** blank = the current branch; a PR number or URL; or a path to a plan or spec
+- `url:<base-url>`: use this URL for screenshots (it still has to pass the non-production check)
+- `panel:all`: skip persona selection and use all 30
+- `icp:refresh`: redraft `docs/icp.md`
+- `personas:refresh`: regenerate the panel
 
 ## Files
 
@@ -71,7 +80,7 @@ Record the selection as one line per included or excluded group, with the reason
 
 ### Step 5: Screenshots
 
-Follow `references/capture-ui.md`. It identifies the project type (web, mobile, desktop, CLI) and gets screenshots from what's already running. For web apps that means: an explicit `url:`, then a server for this checkout that's already running locally (native or Docker), then the PR's preview deploy. Never start a server, app, or simulator, and never use a production host.
+Follow `references/capture-ui.md`. It identifies the project type (web, mobile, desktop, CLI) and gets screenshots from what's already running. For web apps that means: an explicit `url:`, then a local server that is already running and serving the reviewed revision (native or Docker), then the PR's preview deploy for the head commit. Every URL, explicit ones included, must pass the non-production check. Never start a server, app, or simulator.
 
 - **Captured:** screenshots go in the run's `shots/` folder.
 - **Nothing to capture from:** tell the user what was checked. Ask in plain text for a URL or screenshots, for them to start the app themselves, or for "skip". With "skip", continue without screenshots and note it in the caveats.

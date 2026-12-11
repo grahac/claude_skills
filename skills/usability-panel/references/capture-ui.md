@@ -1,32 +1,47 @@
 # Capture the UI
 
-Goal: get the panel real screenshots of the changed experience. Never start a server, app, simulator, or other long-running process. Never use a production host. Only use what is already running.
+Goal: get the panel real screenshots of the changed experience. Never start a server, app, simulator, or other long-running process. Never browse a production host (see the non-production check). Only use what is already running.
 
 First identify the project type from the repo: a web app (anything served over HTTP, any language or framework), a mobile app, a desktop app, or a CLI/library. Then follow the matching section.
 
 ## Web apps
 
+### Non-production check (every URL)
+
+Run this on `url:`, on local and preview URLs, and on every page after a redirect.
+- **Allowed:** `localhost`, `127.0.0.1`, `::1`, `*.local`, `*.test`, and any other host that passes the refusals below.
+- **Refused:** any host with `prod` or `production` as a whole word or segment, and the product's production domains. Find those in deploy config (`CNAME`, `fly.toml`, `vercel.json`, `netlify.toml`, prod host settings such as `PHX_HOST` or `config/prod*`), in the README, and in landing-page links.
+
+A refused URL is never browsed, including an explicit `url:`. Tell the user and ask for a non-production URL. If a page redirects to a refused host, stop capturing on that host and note it in the caveats.
+
 ### Find the URL
 
-Use the first of these that responds.
+**Spec targets:** nothing is built yet, and screenshots of the current app would show the wrong experience. Skip capture unless the user supplies screenshots or mockups.
 
-**1. Explicit `url:`.** Use it as given.
+For branch and PR targets, use the first of these that passes the non-production check, serves the reviewed revision, and responds.
 
-**2. A local server for this checkout that's already running.**
+**1. Explicit `url:`.** The skill can't verify a remote revision. Record "revision unverified (user-supplied URL)" in the report.
+
+**2. A local server that is serving the reviewed revision.**
 
 1. **Expected port:** read it from the project's own config. That means dev scripts (`package.json` scripts, `Makefile`, `Procfile*`, `justfile`), framework config (whichever exists: `config/*`, `vite.config.*`, `next.config.*`, `settings.py`, `.env*` `PORT=`, and so on), and `docker-compose*.yml` port mappings. If nothing is configured, try the usual dev ports: 3000, 4000, 5000, 5173, 8000, 8080, 4321.
 2. **Listening:** `lsof -nP -iTCP:<port> -sTCP:LISTEN`
-3. **Belongs to this checkout.** Several projects and worktrees can be running at once.
-   - Native process: `lsof -a -p <pid> -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'` must equal (or be inside) `git rev-parse --show-toplevel`.
-   - Docker (listener is `com.docker*` / `docker-proxy`): `docker ps --format '{{.Ports}} {{.Label "com.docker.compose.project.working_dir"}}'` must show the port mapped from a container whose working dir is this repo root.
-   - A different checkout of the same repo isn't serving this branch. Don't use it.
-4. **Responds:** `curl -s -o /dev/null -w '%{http_code}' http://localhost:<port>/`
+3. **Find the server's checkout.**
+   - Native process: its cwd is `lsof -a -p <pid> -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'`.
+   - Docker (listener is `com.docker*` / `docker-proxy`): `docker ps --format '{{.Ports}} {{.Label "com.docker.compose.project.working_dir"}}'`. Use the working dir of the container that publishes the port.
+   - The server's checkout root is `git -C <dir> rev-parse --show-toplevel`. Skip the server if that fails.
+4. **Serving the reviewed revision.** Several projects, worktrees, and branches can be running at once.
+   - **Branch target:** the server's checkout root must equal this checkout's root.
+   - **PR target:** in the server's checkout, `git rev-parse HEAD` must equal the PR head (`gh pr view <n> --json headRefOid`) and `git status --porcelain` must be empty. A server running from a checkout on `main`, or on an older commit of the branch, is serving the wrong build. Skip it.
+5. **Responds:** `curl -s -o /dev/null -w '%{http_code}' http://localhost:<port>/`
 
-If nothing matches on the expected port, list all listeners with `lsof -nP -iTCP -sTCP:LISTEN` and apply check 3 to each.
+If nothing matches on the expected port, list all listeners with `lsof -nP -iTCP -sTCP:LISTEN` and apply checks 3 and 4 to each.
 
-**3. PR preview deploy (PR targets only).** Look in `gh pr checks <n>` and `gh pr view <n> --json comments` for preview URLs (Vercel, Netlify, Render, Cloudflare Pages, Fly preview apps, and similar). Only use a URL that is clearly a preview: per-PR or branch subdomain, or a host containing `preview`, `pr-<n>`, or `staging`. Skip any host containing `prod`/`production`, and skip the product's main domain.
+**3. PR preview deploy (PR targets only).** Take preview URLs from `gh pr checks <n>`, which reports on the head commit. A URL found only in PR comments may be from an older build. Use it only if the comment names the head SHA.
 
-**None found:** tell the user what was checked (ports, checkouts, PR checks), then ask for a URL, for them to start the server, or for "skip".
+**None found:** tell the user what was checked (ports, checkouts and their revisions, PR checks), then ask for a URL, for them to start the server on the reviewed revision, or for "skip".
+
+Record in the report which source was used and whether the revision was verified.
 
 ### Map the change to routes
 

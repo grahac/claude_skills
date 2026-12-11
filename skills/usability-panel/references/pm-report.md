@@ -2,11 +2,12 @@
 
 ## Procedure
 
-1. **Collect.** Gather all persona blocks. n = the number of selected personas. List any selected persona that didn't return.
+1. **Collect.** Gather all persona blocks. n = the number of personas that returned. List any selected persona that didn't.
 2. **Cluster.** Group frictions that describe the same underlying problem in different words into themes. For each theme record: the distinct persona IDs, which segments they belong to, the highest severity, and the 2 most telling quotes.
 3. **Rank.** Themes with any blocker come first. After that, sort by distinct persona count, then by severity. A complaint from one persona drops to "Other notes" unless it is a blocker or an accessibility issue.
 4. **Segment breakdown.** For each segment, tally reactions and would_use.
 5. **Verdict.** Apply the first rule that matches and name it in the report:
+   - **Incomplete (no verdict):** fewer than 75% of the selected personas returned. Report the themes that did come in, label them partial, and tell the user to re-run.
    - **Block:** a blocker theme hit at least max(2, n/10) personas, OR any accessibility blocker, OR the largest selected segment is majority negative
    - **Iterate:** any major-or-worse theme hit at least max(3, n/6) personas, OR any selected segment is majority negative
    - **Ship:** otherwise
@@ -20,8 +21,8 @@ Counts are a way to prioritize, not statistics. Say "9 of 14 personas," never "6
 ```markdown
 # Usability Panel: <change title>
 
-**Date:** YYYY-MM-DD · **Reviewed:** <PR #/branch/spec path> · **Panel:** n of 30 simulated personas from docs/icp.md
-**Verdict:** Ship | Iterate | Block (rule: <the rule that fired>)
+**Date:** YYYY-MM-DD · **Reviewed:** <PR #/branch/spec path> · **Panel:** <selected> of 30 selected, n returned, simulated personas from docs/icp.md
+**Verdict:** Ship | Iterate | Block | Incomplete (rule: <the rule that fired>)
 
 > Simulated feedback: useful for spotting likely friction before real users see it. Not a substitute for real user testing.
 
@@ -31,7 +32,7 @@ Counts are a way to prioritize, not statistics. Say "9 of 14 personas," never "6
 ## Who was on the panel
 - Included: <groups and why>
 - Excluded: <groups and why>
-- Screenshots: <source (local :<port> / preview URL / simulator / user-supplied) or "none: <reason>">
+- Screenshots: <source (local :<port> / preview URL / simulator / user-supplied) or "none: <reason>">; revision verified: yes | unverified
 
 ## Top themes
 | # | Theme | Personas | Segments | Worst severity |
