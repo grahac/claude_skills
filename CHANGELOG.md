@@ -14,6 +14,7 @@ and this project uses date-based releases.
 - New `Writing` skills category in README and SKILLS-MAP
 
 ### Changed
+- `content-hooks` reads an installed `myvoiceprint-*` skill for the platform and follows it when writing hooks
 - `hyperslide` upgraded with two-font pairing (display + body), slide entry animations with staggered children, gradient mesh backgrounds, 15px minimum body text, and WCAG AA contrast guidance
 - `hyperslide` example updated to demonstrate all new design patterns
 

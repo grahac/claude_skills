@@ -15,6 +15,8 @@ Write openers that give the reader a reason to continue. Every opener should set
 
 Read the full draft if there is one. Identify the platform, audience, and payoff. Ask only for missing information that would change the result. A draft, outline, or one-line idea is enough to start if the payoff is clear.
 
+If a voiceprint skill for this platform or medium is installed, such as `myvoiceprint-linkedin` or `myvoiceprint-content`, read it before writing and follow it for every hook.
+
 Look for concrete details such as a decision, a result, a time frame, a mistake, or a quote. Use facts from the draft, the current conversation, or the writing profile the user supplies for this task. Attribute each result and experience to its actual owner. Treat examples in this skill as illustrations.
 
 Use first person only for experiences or views the author has supplied. If the author provides no credentials or metrics, write from the supported idea, question, or observation. If a particular option needs evidence, leave a bracketed placeholder and name what the user would need to confirm. Avoid overstating causality, making unsupported comparisons, and inventing quotes, results, scarcity, or breaking news. Verify names and handles when you can. Mark uncertain ones for the author to check.
