@@ -8,12 +8,14 @@ and this project uses date-based releases.
 ## [Unreleased]
 
 ### Added
+- Usability Panel marketplace listing for simulated reviews of pull requests, branches, and specs.
 - `content-hooks` skill for drafting social post openers and choosing X and LinkedIn formats.
 - `voiceprint-creator` skill — one-time extraction of personal email writing voice from the last 50 sent emails (Gmail / google-mcp / Microsoft 365), with human review and calibration passes. Packages the result as an installable Claude skill called `myvoiceprint` using `skill-creator`'s scripts (with a raw `SKILL.md` fallback when skill-creator isn't installed). Output works on claude.ai, Claude Code, and Cowork.
 - `product-naming` skill — generate brandable product/company names with real-time domain-availability checks and preliminary trademark guidance
 - New `Writing` skills category in README and SKILLS-MAP
 
 ### Changed
+- The Voiceprint marketplace entry now installs from its standalone repository under the same plugin name.
 - `content-hooks` reads an installed `myvoiceprint-*` skill for the platform and follows it when writing hooks
 - `hyperslide` upgraded with two-font pairing (display + body), slide entry animations with staggered children, gradient mesh backgrounds, 15px minimum body text, and WCAG AA contrast guidance
 - `hyperslide` example updated to demonstrate all new design patterns

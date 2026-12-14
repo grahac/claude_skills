@@ -2,6 +2,13 @@
 
 Personal productivity skills by Charlie Graham for [Claude Code](https://claude.ai/claude-code) and other Agent Skills-compatible runtimes.
 
+## Featured projects
+
+| Project | What it does |
+|---|---|
+| [Usability Panel](https://github.com/grahac/usability-panel) | Run a simulated user panel on a pull request, branch, or product spec. |
+| [Voiceprint](https://github.com/grahac/voiceprint) | Turn your own writing into a Claude skill for email, LinkedIn, or longform drafts. |
+
 ## Installation
 
 **Download a single skill** — grab any `.skill` bundle from the [latest release](https://github.com/grahac/claude_skills/releases/latest) (every skill is linked individually in the table below), then:
@@ -322,11 +329,11 @@ Creates and manages `CHANGELOG.md` following the [Keep a Changelog 1.1.0](https:
 
 Clone your writing voice as an installable Claude skill, one per medium (email, LinkedIn, longform content). Analyzes your real sent emails, LinkedIn posts, or longform content — then packages your voice as a skill that auto-applies whenever Claude drafts in your name.
 
-Source: [skills/voiceprint/](https://github.com/grahac/claude_skills/tree/main/skills/voiceprint)
+Source and current docs are in the [Voiceprint repository](https://github.com/grahac/voiceprint). The bundled copy in this catalog preserves the existing download and manual install paths.
 
 **Install:**
 
-Copy `skills/voiceprint/` into `~/.claude/skills/voiceprint/`, then `/voiceprint` becomes available as a slash command.
+After adding this marketplace, run `/plugin install voiceprint@grahac-claude-plugins` and invoke `/voiceprint:voiceprint`. For a manual install, copy the standalone repository's `skills/voiceprint/` into `~/.claude/skills/` and invoke `/voiceprint`.
 
 **Command:**
 
