@@ -614,11 +614,46 @@ def build_prompt(entry: dict, target: str, depth: str, out_path: Path) -> str:
     )
 
 
-def start_review(entry: dict, repo: Path, target: str, depth: str, out_path: Path) -> dict:
+def workspace_for_repo(repo: Path) -> str | None:
+    """Return the caller's Paseo workspace id when its cwd is this repo.
+
+    `paseo run --workspace <id>` attaches the review agent as a NEW TAB in that
+    existing workspace instead of creating a new workspace/session."""
+    ws = os.environ.get("PASEO_WORKSPACE_ID")
+    if not ws:
+        return None
+    ws_cwd = None
+    proc = run(["paseo", "workspace", "ls", "--json"], timeout=30, env=paseo_env())
+    if proc.returncode == 0:
+        try:
+            rows = json.loads(proc.stdout or "[]")
+            if isinstance(rows, dict):
+                rows = rows.get("workspaces", [])
+            for row in rows:
+                if isinstance(row, dict) and row.get("workspaceId") == ws:
+                    ws_cwd = row.get("cwd")
+                    break
+        except json.JSONDecodeError:
+            pass
+    ws_cwd = ws_cwd or os.environ.get("PASEO_AGENT_CWD")
+    if ws_cwd:
+        try:
+            if Path(ws_cwd).resolve() == repo.resolve():
+                return ws
+        except OSError:
+            pass
+    return None
+
+
+def start_review(entry: dict, repo: Path, target: str, depth: str, out_path: Path,
+                 workspace_id: str | None = None) -> dict:
     prompt = build_prompt(entry, target, depth, out_path)
-    cmd = [
-        "paseo", "run", "--no-wait", "--json",
-        "--cwd", str(repo),
+    cmd = ["paseo", "run", "--no-wait", "--json"]
+    if workspace_id:
+        cmd += ["--workspace", workspace_id]
+    else:
+        cmd += ["--cwd", str(repo)]
+    cmd += [
         "--title", f"Cross review ({entry['label']}): {target}"[:100],
         "--provider", entry["provider"],
         "--model", entry["model"],
@@ -809,6 +844,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-m", "--model", help="any Paseo model id, provider/model[:thinking], or alias (ds, sol, opus, fable, astra)")
     parser.add_argument("--also-self", action="store_true", help="also run a fresh review with the author model")
     parser.add_argument("--repo", help="repository to review (default: git root of the current directory)")
+    parser.add_argument("--workspace", help="open the review as a new tab in this existing Paseo workspace (default: caller workspace when its cwd matches --repo)")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help=f"config path (default {DEFAULT_CONFIG})")
     parser.add_argument("--author", help="author model override (provider/model[:thinking])")
     parser.add_argument("--timeout", type=int, help="timeout in minutes (default: config or 45)")
@@ -872,6 +908,10 @@ def main(argv: list[str] | None = None) -> int:
     depth = args.depth or config.get("depth") or "auto"
     timeout_s = timeout_min * 60
 
+    # Open as a new tab in the caller's workspace when we're inside a Paseo
+    # agent for this repo; otherwise start a workspace in the repo as before.
+    workspace_id = args.workspace or workspace_for_repo(repo)
+
     reviews_to_run: list[tuple[str, dict]] = [("exterior", external)]
     if args.also_self:
         if author and not (author["provider"] == external["provider"] and author["model"] == external["model"]):
@@ -887,6 +927,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         print(f"cross-review plan — target: {target}  repo: {repo}")
+        if workspace_id:
+            print(f"  workspace: {workspace_id} (new tab in existing workspace)")
+        else:
+            print(f"  workspace: new workspace at {repo} (use --workspace to attach to an existing one)")
         print(f"  timeout: {timeout_min} min  depth: {depth}  state: {state_dir}")
         for kind, entry in reviews_to_run:
             out_path = state_dir / f"raw-{safe_name(entry['label'])}.txt"
@@ -904,7 +948,7 @@ def main(argv: list[str] | None = None) -> int:
     jobs: list[tuple[str, dict]] = []
     for kind, entry in reviews_to_run:
         out_path = state_dir / f"raw-{safe_name(entry['label'])}.txt"
-        job = start_review(entry, repo, target, depth, out_path)
+        job = start_review(entry, repo, target, depth, out_path, workspace_id=workspace_id)
         job["kind"] = kind
         jobs.append((kind, job))
         print(f"cross-review: started {kind} review — {entry['label']} "

@@ -37,6 +37,11 @@
 - **The review is one model, report-only.** The prompt disables CE's nested cross-model peer
   pass so the whole review is that one model, and never applies fixes. Do not edit files or
   apply findings unless the user separately asks.
+- **New tab vs new workspace.** `paseo run --workspace <id>` attaches the reviewer as a top-level
+  agent (a new tab) in that workspace; without a matching workspace the script falls back to
+  `--cwd <repo>`, which makes Paseo create a workspace for the repo. The caller's workspace is
+  used only when `PASEO_WORKSPACE_ID` is set and its `cwd` equals `--repo`; pass `--workspace`
+  to override, or expect a new workspace for cross-repo reviews.
 - **Paseo env stripping is intentional.** `paseo run` from inside a Paseo agent would
   otherwise create an agent-scoped child in the caller's workspace/cwd instead of the review
   repo. The script removes `PASEO_AGENT*`/`PI_*`/`CROSS_MODEL_*` markers for the child; don't

@@ -45,6 +45,10 @@ cross-review                   # default model on the latest PR
   uses the next configured model (`sol`) and says so on stderr.
 - **No PR** → current branch's open PR, else most recently updated open PR in the repo, else
   the latest PR of any state.
+- **Placement:** when invoked from a Paseo agent whose workspace cwd matches the repo, the
+  review opens as a new tab in that existing workspace instead of creating a new workspace;
+  otherwise it starts a workspace in the repo. `--workspace <id>` attaches to a chosen
+  workspace explicitly.
 - `--also-self` adds a fresh-context review by the author model; `--depth full` forces the
   full CE spine; `--dry-run` shows the plan without spawning; `--json` prints the receipt.
 

@@ -15,6 +15,7 @@ and this project uses date-based releases.
 - New `Writing` skills category in README and SKILLS-MAP
 
 ### Changed
+- `cross-review` opens the review as a new tab in the caller's Paseo workspace when its cwd matches the repo (`--workspace <id>` overrides); otherwise it starts a workspace in the repo.
 - `content-hooks` reads an installed `myvoiceprint-*` skill for the platform and follows it when writing hooks
 - `hyperslide` upgraded with two-font pairing (display + body), slide entry animations with staggered children, gradient mesh backgrounds, 15px minimum body text, and WCAG AA contrast guidance
 - `hyperslide` example updated to demonstrate all new design patterns
