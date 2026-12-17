@@ -53,6 +53,7 @@ Every skill below links to its downloadable `.skill` bundle (always the newest r
 | [changelog](#changelog) — Keep a Changelog-style CHANGELOG.md from git history | [⬇ changelog.skill](https://github.com/grahac/claude_skills/releases/latest/download/changelog.skill) |
 | pull-main — safely sync the local branch with main | [⬇ pull-main.skill](https://github.com/grahac/claude_skills/releases/latest/download/pull-main.skill) |
 | pr-recap — non-technical product summary of recent PRs/commits | [⬇ pr-recap.skill](https://github.com/grahac/claude_skills/releases/latest/download/pr-recap.skill) |
+| cross-review — full ce-code-review with one different model in a fresh context | [⬇ cross-review.skill](https://github.com/grahac/claude_skills/releases/latest/download/cross-review.skill) |
 
 ### Productivity
 
@@ -313,6 +314,34 @@ Creates and manages `CHANGELOG.md` following the [Keep a Changelog 1.1.0](https:
 - Supports `[Unreleased]` workflow and cutting versioned releases with comparison links
 
 **Invoke:** `/changelog`
+
+---
+
+### cross-review
+
+Runs the full `ce-code-review` once with ONE different model in a fresh Paseo agent (new
+context) — the terminal equivalent of opening a new tab and running `ce-code-review` with
+another model — and reports the verdict and findings.
+
+**Use when:**
+- You want an independent second review by a different model (Sol, Opus, Fable, DeepSeek,
+  Astra, or any Paseo model)
+- After implementing a PR, before merging
+- You want a review in a fresh context that did not write the code
+
+**Key principles:**
+- One external model per run; the whole review is that model (nested cross-model peer pass
+  disabled)
+- Models resolve from Paseo's live catalog: aliases track the latest matching model, any
+  model id or unambiguous fragment (e.g. `flash1214`) works directly
+- Model and PR are optional and accept either order: `cross-review opus 330`,
+  `cross-review ds`, `cross-review` (latest PR)
+- Report-only; never edits files or applies fixes
+
+**Requirements:** Paseo CLI + running daemon, `gh`, `git`, and the `ce-code-review` skill
+for the reviewer's harness.
+
+**Invoke:** `cross-review <model> <PR>` (see `skills/cross-review/SKILL.md`)
 
 ---
 

@@ -1,6 +1,6 @@
 # Skills Map
 
-Quick reference for where everything lives. 21 skills across 7 categories.
+Quick reference for where everything lives. 22 skills across 7 categories.
 
 ## Skill Directory Convention
 
@@ -149,6 +149,16 @@ Audit Elixir mix.exs and mix.lock against hex.pm. Summarizes what changed per de
 elixir-deps-check/
   SKILL.md
   gotchas.md
+```
+
+### cross-review `/cross-review`
+Run the full ce-code-review with one different model in a fresh Paseo context.
+```
+cross-review/
+  SKILL.md
+  gotchas.md
+  references/config.md           # alias config schema + tracking rules
+  scripts/cross-review           # CLI: Paseo agent launch, receipt collection
 ```
 
 ## Productivity

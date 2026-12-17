@@ -1,0 +1,992 @@
+#!/usr/bin/env python3
+"""cross-review - run ce-code-review with ONE different model in a fresh context.
+
+Opens a new top-level Paseo agent with a chosen external model and runs the
+whole ce-code-review flow there, report-only. It is the terminal equivalent of
+opening a new Paseo tab, selecting that model, and typing /ce-code-review.
+
+Usage:
+  cross-review 330 --model sol           # one external review by Sol
+  cross-review 330 --model opus          # Opus 5.5
+  cross-review 330 --model fable         # Fable 5.2
+  cross-review 330 --model ds            # DeepSeek 4.1 Flash 1214
+  cross-review 330                       # config default (ds)
+  cross-review 330 --also-self           # also run an author-model review in a second fresh context
+  cross-review 330 --model sol --depth full
+  cross-review --list                    # show available model aliases
+
+Config: ~/.config/cross-review/config.json
+State:  ~/.local/state/cross-review/<timestamp>/
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+DEFAULT_CONFIG = Path.home() / ".config" / "cross-review" / "config.json"
+DEFAULT_STATE = Path.home() / ".local" / "state" / "cross-review"
+
+DEFAULT_CONFIG_DATA = {
+    "timeout_min": 45,
+    "depth": "auto",
+    "default": "ds",
+    "models": {
+        # Each alias tracks the LATEST available model matching `match` (substring
+        # of the model id), preferring `provider` when it has a match.
+        "ds": {"match": "deepseek", "provider": "pi", "thinking": "high"},
+        "sol": {"match": "sol", "provider": "codex", "thinking": "high"},
+        "opus": {"match": "opus", "provider": "claude", "thinking": "high"},
+        "fable": {"match": "fable", "provider": "claude", "thinking": "high"},
+        "astra": {"match": "astra", "provider": "codex", "thinking": "high"},
+    },
+}
+
+# Friendly aliases (normalised: lowercase, spaces -> '-')
+MODEL_ALIASES = {
+    "ds": "ds", "d-s": "ds", "deepseek": "ds", "deep-seek": "ds", "deep-sea": "ds",
+    "deepsea": "ds", "deepseak": "ds", "deepseek-1214": "ds", "ds1214": "ds",
+    "deepseek-4-1-flash-1214": "ds",
+    "sol": "sol", "seoul": "sol", "soul": "sol", "sol-6-2": "sol", "gpt-6-2-sol": "sol",
+    "opus": "opus", "opus-5-5": "opus", "claude-opus-5-5": "opus",
+    "fable": "fable", "fable-5-2": "fable", "claude-fable-5-2": "fable",
+    "astra": "astra", "astra-6-3": "astra", "gpt-6-3-astra": "astra",
+}
+
+# Unattended modes so a review agent never stops on a permission prompt.
+PROVIDER_MODES = {
+    "codex": "full-access",
+    "claude": "bypassPermissions",
+    "opencode": "build",
+}
+
+
+def run(cmd: list[str], timeout: int | None = None, env: dict | None = None,
+        cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
+                          cwd=str(cwd) if cwd else None)
+
+
+def paseo_env() -> dict:
+    """Environment for `paseo run` invoked from inside a Paseo agent.
+
+    Without this, Paseo treats the run as agent-scoped and forces the child into
+    the caller's workspace/cwd instead of the review repo. Removing the agent
+    markers makes the reviewer a normal top-level agent in the repo."""
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith(
+            ("PASEO_AGENT", "PASEO_WORKSPACE", "PASEO_CLI", "PI_", "CROSS_MODEL_",
+             "CLAUDE_AGENT_SDK", "ACTIVE_AGENT_ID", "EXPIRED_AGENT_ID",
+             "TRIAL_AGENT_ID", "AI_AGENT")
+        ):
+            env.pop(key, None)
+    return env
+
+
+def safe_name(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(text)).strip("_") or "model"
+
+
+def parse_json_object(text: str, required_any: tuple[str, ...] = ("agentId", "status")) -> dict | None:
+    """Return the last JSON object containing any required key from mixed text."""
+    if not text:
+        return None
+    decoder = json.JSONDecoder()
+    found: dict | None = None
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and any(key in obj for key in required_any):
+            found = obj
+    return found
+
+
+def parse_review_json(text: str) -> dict | None:
+    """Extract the ce-code-review mode:agent receipt JSON from model output."""
+    if not text:
+        return None
+    stripped = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", stripped, re.S)
+    if fence:
+        stripped = fence.group(1)
+    decoder = json.JSONDecoder()
+    best: dict | None = None
+    for index, char in enumerate(stripped):
+        if char != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(stripped[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and (
+            "findings" in obj or "verdict" in obj
+            or ("status" in obj and "reviewers" in obj)
+        ):
+            if best is None or len(json.dumps(obj)) > len(json.dumps(best)):
+                best = obj
+    return best
+
+
+def parse_model_spec(spec: str, label: str | None = None) -> dict:
+    """Parse provider/model[:thinking] (or label=provider/model[:thinking])."""
+    if "=" in spec and "/" in spec.split("=", 1)[1]:
+        label, spec = spec.split("=", 1)
+    thinking = None
+    if spec.count(":") == 1 and "/" not in spec.split(":", 1)[1]:
+        spec, thinking = spec.split(":", 1)
+    if "/" not in spec:
+        raise ValueError(f"model must look like provider/model[:thinking]: {spec!r}")
+    provider, model = spec.split("/", 1)
+    entry = {"provider": provider, "model": model, "label": label or model.split("/")[-1]}
+    if thinking:
+        entry["thinking"] = thinking
+    return entry
+
+
+def load_config(path: Path) -> dict:
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict) and isinstance(data.get("models"), dict):
+                return data
+        except json.JSONDecodeError:
+            print(f"cross-review: ignoring invalid config {path}", file=sys.stderr)
+    return DEFAULT_CONFIG_DATA
+
+
+def _normalise_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")
+
+
+def load_catalog() -> dict[str, list[dict]]:
+    """All available Paseo provider models: {provider: [model entries]}."""
+    if shutil.which("paseo") is None:
+        return {}
+    proc = run(["paseo", "provider", "ls", "--json"], timeout=30, env=paseo_env())
+    if proc.returncode != 0:
+        return {}
+    try:
+        providers = json.loads(proc.stdout or "[]")
+    except json.JSONDecodeError:
+        return {}
+    catalog: dict[str, list[dict]] = {}
+    for provider in providers:
+        name = provider.get("provider")
+        if not name or provider.get("status") != "available":
+            continue
+        proc = run(["paseo", "provider", "models", name, "--json"], timeout=30, env=paseo_env())
+        if proc.returncode != 0:
+            continue
+        try:
+            models = json.loads(proc.stdout or "[]")
+        except json.JSONDecodeError:
+            continue
+        catalog[name] = models
+    return catalog
+
+
+def choose_model(config: dict, requested: str | None, author: dict | None,
+                 catalog: dict | None = None) -> dict:
+    """Pick the external reviewer. Explicit --model wins; otherwise the config
+    default, except when that default is the author's own model — then pick the
+    first other configured model so the review is actually external."""
+    if requested:
+        return resolve_model(requested, config, catalog)
+    entry = resolve_model(None, config, catalog)
+    if author and entry["provider"] == author["provider"] and entry["model"] == author["model"]:
+        for key in (config.get("models") or {}):
+            candidate = resolve_model(key, config, catalog)
+            if candidate["provider"] != author["provider"] or candidate["model"] != author["model"]:
+                print(
+                    f"cross-review: default {entry['label']} is the author model; using "
+                    f"{candidate['label']} instead (pass --model to choose)",
+                    file=sys.stderr,
+                )
+                return candidate
+    return entry
+
+
+KNOWN_PROVIDERS = {"pi", "codex", "claude", "opencode", "cursor", "grok", "antigravity", "composer", "omp"}
+PROVIDER_PRIORITY = ["pi", "codex", "claude", "opencode", "cursor", "grok", "antigravity", "composer", "omp"]
+
+
+def _provider_rank(provider: str) -> tuple[int, str]:
+    try:
+        return (PROVIDER_PRIORITY.index(provider), provider)
+    except ValueError:
+        return (len(PROVIDER_PRIORITY), provider or "")
+MODEL_NAME_RE = re.compile(
+    r"^(gpt-|claude-|gemini-|o[0-9]|openai-codex/|google/|glm-|deepseek|qwen|grok)"
+)
+
+
+def looks_like_model(token: str, config: dict, catalog: dict | None = None) -> bool:
+    """True when a positional token names a model (alias, Paseo id, or provider/model)."""
+    raw = token.strip()
+    if not raw:
+        return False
+    key = _normalise_key(raw)
+    if key in MODEL_ALIASES:
+        return True
+    models = config.get("models") or {}
+    if any(_normalise_key(k) == key for k in models):
+        return True
+    if catalog:
+        try:
+            resolve_model(raw, config, catalog)
+            return True
+        except ValueError:
+            # A model with an invalid :thinking suffix or an ambiguous fuzzy
+            # fragment is still a model token, so the real error surfaces
+            # instead of the token becoming a target.
+            spec, thinking = _split_thinking(raw)
+            if thinking:
+                try:
+                    resolve_model(spec, config, catalog)
+                    return True
+                except ValueError:
+                    pass
+            return bool(_fuzzy_catalog_matches(spec, catalog))
+    if "/" in raw:
+        provider, rest = raw.split("/", 1)
+        if provider in KNOWN_PROVIDERS and rest and MODEL_NAME_RE.match(rest):
+            return True
+    return False
+
+
+def split_tokens(tokens: list[str], config: dict, explicit_model: str | None,
+                 catalog: dict | None = None) -> tuple[str | None, str]:
+    """Separate MODEL and TARGET tokens in any order.
+
+    cross-review opus 330 / cross-review 330 opus / cross-review ds / cross-review 330
+    all work. With the Paseo catalog loaded, a token counts as a model only if it
+    resolves to an available model, so a branch like codex/hex-dependency-monitoring
+    stays a target."""
+    models: list[str] = []
+    targets: list[str] = []
+    for token in tokens:
+        if looks_like_model(token, config, catalog):
+            models.append(token)
+        else:
+            targets.append(token)
+    if explicit_model and models:
+        raise ValueError("model given both with --model and as a positional token; pass one")
+    if len(models) > 1:
+        raise ValueError(f"multiple models given: {', '.join(models)}; cross-review runs ONE external model")
+    choice = explicit_model or (models[0] if models else None)
+    target = " ".join(targets).strip()
+    if target.startswith("#") and target[1:].isdigit():
+        target = target[1:]
+    return choice, target
+
+
+def find_latest_pr(repo: Path) -> dict | None:
+    """Find a target PR: current branch's open PR, else most recently updated
+    open PR in the repo, else the latest PR of any state."""
+    proc = run(["gh", "pr", "view", "--json", "number,url,title,state,headRefName"],
+               timeout=30, cwd=repo)
+    if proc.returncode == 0:
+        try:
+            data = json.loads(proc.stdout)
+            if data.get("number") and data.get("state") == "OPEN":
+                data["source"] = "current branch"
+                return data
+        except json.JSONDecodeError:
+            pass
+    for state, source in (("open", "latest open PR"), ("all", "latest PR")):
+        proc = run(["gh", "pr", "list", "--state", state, "--limit", "30",
+                    "--json", "number,url,title,state,headRefName,updatedAt"],
+                   timeout=45, cwd=repo)
+        if proc.returncode != 0:
+            continue
+        try:
+            prs = json.loads(proc.stdout or "[]")
+        except json.JSONDecodeError:
+            continue
+        if prs:
+            prs.sort(key=lambda item: item.get("updatedAt") or "", reverse=True)
+            data = prs[0]
+            data["source"] = source
+            return data
+    return None
+
+
+def _split_thinking(raw: str) -> tuple[str, str | None]:
+    """`model:thinking` -> (model, thinking). Model ids contain no colon."""
+    if ":" in raw:
+        spec, thinking = raw.rsplit(":", 1)
+        if thinking and re.match(r"^[A-Za-z0-9_-]+$", thinking):
+            return spec, thinking
+    return raw, None
+
+
+def _catalog_exact(raw: str, catalog: dict) -> list[tuple[str, dict]]:
+    lowered = raw.lower()
+    matches = []
+    for provider, models in catalog.items():
+        for model in models:
+            if (model.get("id") or "").lower() == lowered:
+                matches.append((provider, model))
+    return matches
+
+
+def _norm_model(value: str) -> str:
+    """Lowercase alphanumerics only: 'flash-1214' == 'Flash1214'."""
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+def _chunks(value: str) -> list[str]:
+    return re.findall(r"[a-z]+|\d+", (value or "").lower())
+
+
+def _is_chunk_subsequence(query: list[str], model_id: str) -> bool:
+    iterator = iter(_chunks(model_id))
+    for chunk in query:
+        if not any(part == chunk for part in iterator):
+            return False
+    return True
+
+
+def _fuzzy_score(query_norm: str, query_chunks: list[str], model_id: str) -> int | None:
+    """Lower is better: 0 normalised-equal, 1 suffix, 2 substring, 3 chunk subsequence."""
+    normalized = _norm_model(model_id)
+    if normalized == query_norm:
+        return 0
+    if normalized.endswith(query_norm):
+        return 1
+    if query_norm in normalized:
+        return 2
+    if _is_chunk_subsequence(query_chunks, model_id):
+        return 3
+    return None
+
+
+def _fuzzy_catalog_matches(spec: str, catalog: dict,
+                           provider: str | None = None) -> list[tuple[int, str, dict]]:
+    """Models in the catalog whose id loosely matches a short fragment."""
+    query_norm = _norm_model(spec)
+    if len(query_norm) < 3 or not any(ch.isalpha() for ch in query_norm):
+        return []
+    query_chunks = _chunks(spec)
+    query_lower = spec.lower()
+    providers = [provider] if provider else sorted(catalog)
+    matches: list[tuple[int, str, dict]] = []
+    for prov in providers:
+        for model in catalog.get(prov, []):
+            model_id = model.get("id") or ""
+            lowered = model_id.lower()
+            # Variant suffixes only match when the fragment asks for them.
+            if "-background" in lowered and "background" not in query_lower:
+                continue
+            if "-free" in lowered and "free" not in query_lower:
+                continue
+            score = _fuzzy_score(query_norm, query_chunks, model_id)
+            if score is not None:
+                matches.append((score, prov, model))
+    matches.sort(key=lambda item: item[0])
+    return matches
+
+
+def _pick_fuzzy(matches: list[tuple[int, str, dict]], original: str) -> tuple[str, dict]:
+    """Return the unique best fuzzy match, or raise listing the candidates."""
+    best_score = matches[0][0]
+    best = [(prov, model) for score, prov, model in matches if score == best_score]
+    # The same model id can be offered by several providers (pi + opencode proxy):
+    # keep the highest-priority provider for each distinct model id.
+    by_id: dict[str, tuple[str, dict]] = {}
+    for prov, model in best:
+        model_id = model.get("id") or ""
+        current = by_id.get(model_id)
+        if current is None or _provider_rank(prov) < _provider_rank(current[0]):
+            by_id[model_id] = (prov, model)
+    if len(by_id) == 1:
+        return next(iter(by_id.values()))
+    names = ", ".join(f"{prov}/{model.get('id')}" for prov, model in list(by_id.values())[:8])
+    more = f" (+{len(by_id) - 8} more)" if len(by_id) > 8 else ""
+    raise ValueError(
+        f"{original!r} matches several models: {names}{more}; "
+        "use a longer fragment, an exact id, or provider/model")
+
+
+def _entry_from_catalog(provider: str, model: dict, thinking: str | None) -> dict:
+    model_id = model.get("id") or ""
+    entry = {
+        "provider": provider,
+        "model": model_id,
+        "label": model_id.split("/")[-1],
+    }
+    options = model.get("thinkingOptionIds") or []
+    if thinking and options and thinking not in options:
+        raise ValueError(
+            f"thinking {thinking!r} is not offered for {model_id}: {', '.join(options)}")
+    chosen_thinking = thinking or model.get("defaultThinkingOptionId")
+    if chosen_thinking:
+        entry["thinking"] = chosen_thinking
+    entry["mode"] = PROVIDER_MODES.get(provider)
+    return entry
+
+
+def _version_key(model_id: str) -> tuple[int, ...]:
+    """Sort key from numeric parts of a model id: gpt-6.2-sol -> (6, 2),
+    some-provider/model-4.1-flash-1214 -> (4, 1, 1214)."""
+    return tuple(int(number) for number in re.findall(r"\d+", model_id or ""))
+
+
+def _find_family_matches(family: str, provider_pref: str | None,
+                         catalog: dict) -> list[tuple[str, dict]]:
+    """Models whose id contains `family`, excluding background/free variants."""
+    family_l = family.lower()
+
+    def collect(providers: list[str]) -> list[tuple[str, dict]]:
+        found: list[tuple[str, dict]] = []
+        for provider in providers:
+            for model in catalog.get(provider, []):
+                model_id = (model.get("id") or "").lower()
+                if family_l not in model_id:
+                    continue
+                if "-background" in model_id or "-free" in model_id:
+                    continue
+                found.append((provider, model))
+        return found
+
+    if provider_pref:
+        preferred = collect([provider_pref]) if provider_pref in catalog else []
+        if preferred:
+            return preferred
+    return collect(sorted(catalog))
+
+
+def _pick_latest(matches: list[tuple[str, dict]]) -> tuple[str, dict]:
+    """Highest numeric version wins; catalog order breaks ties."""
+    best = matches[0]
+    best_key = _version_key(best[1].get("id") or "")
+    for candidate in matches[1:]:
+        key = _version_key(candidate[1].get("id") or "")
+        if key > best_key:
+            best, best_key = candidate, key
+    return best
+
+
+def _resolve_family_alias(key: str, alias: dict, catalog: dict) -> dict:
+    """Resolve an alias like {match: 'sol', provider: 'codex'} to the latest
+    matching model currently offered by Paseo."""
+    family = str(alias.get("match") or "").strip()
+    if not family:
+        raise ValueError(f"alias {key!r} has an empty match")
+    if not catalog:
+        raise ValueError(
+            f"alias {key!r} tracks the latest {family!r} model, but the Paseo model "
+            "catalog is unavailable")
+    matches = _find_family_matches(family, alias.get("provider"), catalog)
+    if not matches:
+        raise ValueError(
+            f"no available model matches alias {key!r} (match {family!r}"
+            + (f", provider {alias.get('provider')}" if alias.get("provider") else "")
+            + ")")
+    provider, model = _pick_latest(matches)
+    model_id = model.get("id") or ""
+    entry = {"provider": provider, "model": model_id, "label": key}
+    options = model.get("thinkingOptionIds") or []
+    thinking = alias.get("thinking")
+    if thinking and options and thinking not in options:
+        # An alias floats to newer models, so a retired thinking level falls
+        # back to the new model's default instead of failing the run.
+        thinking = model.get("defaultThinkingOptionId")
+    if not thinking:
+        thinking = model.get("defaultThinkingOptionId")
+    if thinking:
+        entry["thinking"] = thinking
+    entry["mode"] = alias.get("mode") or PROVIDER_MODES.get(provider)
+    return entry
+
+
+def resolve_model(choice: str | None, config: dict, catalog: dict | None = None) -> dict:
+    """Resolve a friendly alias, any Paseo model id, or provider/model[:thinking]."""
+    catalog = catalog or {}
+    models = config.get("models") or DEFAULT_CONFIG_DATA["models"]
+    if not choice:
+        choice = config.get("default") or "ds"
+    raw = str(choice).strip()
+
+    # 1. friendly alias or configured key (may track the latest match, or be pinned)
+    key = MODEL_ALIASES.get(_normalise_key(raw), _normalise_key(raw))
+    candidate = models.get(key) or models.get(raw)
+    if candidate is not None:
+        if candidate.get("match"):
+            return _resolve_family_alias(key, candidate, catalog)
+        entry = dict(candidate)
+        entry.setdefault("label", key)
+        if not entry.get("provider") or not entry.get("model"):
+            raise ValueError(f"incomplete model entry for {choice!r}")
+        entry["mode"] = entry.get("mode") or PROVIDER_MODES.get(entry["provider"])
+        return entry
+
+    spec, thinking = _split_thinking(raw)
+
+    # 2. exact model id from any available provider (handles ids containing slashes)
+    matches = _catalog_exact(spec, catalog)
+    if matches:
+        provider, model = min(matches, key=lambda pair: _provider_rank(pair[0]))
+        return _entry_from_catalog(provider, model, thinking)
+
+    # 3. provider/model (the model id may itself contain slashes)
+    if "/" in spec:
+        provider, model_id = spec.split("/", 1)
+        if provider in KNOWN_PROVIDERS:
+            if catalog and provider in catalog:
+                found = next((m for m in catalog[provider]
+                              if (m.get("id") or "").lower() == model_id.lower()), None)
+                if found is not None:
+                    return _entry_from_catalog(provider, found, thinking)
+                fuzzy = _fuzzy_catalog_matches(model_id, catalog, provider=provider)
+                if fuzzy:
+                    chosen_provider, chosen = _pick_fuzzy(fuzzy, choice)
+                    return _entry_from_catalog(chosen_provider, chosen, thinking)
+                raise ValueError(
+                    f"unknown {provider} model {model_id!r} (see `cross-review --list`)")
+            entry = {"provider": provider, "model": model_id,
+                     "label": model_id.split("/")[-1], "mode": PROVIDER_MODES.get(provider)}
+            if thinking:
+                entry["thinking"] = thinking
+            return entry
+
+    # 4. loose fragment of a model id: 'flash1214', 'gpt62sol', 'deepseek1214'
+    fuzzy = _fuzzy_catalog_matches(spec, catalog)
+    if fuzzy:
+        provider, model = _pick_fuzzy(fuzzy, choice)
+        return _entry_from_catalog(provider, model, thinking)
+
+    known = ", ".join(sorted(models)) or "none"
+    raise ValueError(
+        f"unknown model {choice!r}; use an alias ({known}), a Paseo model id or "
+        "fragment (e.g. flash1214), or provider/model[:thinking]; "
+        "`cross-review --list` shows all models")
+
+
+def detect_author() -> dict | None:
+    """The model that wrote the code = the Paseo agent we are running inside."""
+    agent_id = os.environ.get("PASEO_AGENT_ID")
+    if not agent_id:
+        return None
+    proc = run(["paseo", "inspect", agent_id, "--json"], timeout=30, env=paseo_env())
+    if proc.returncode != 0:
+        return None
+    data = parse_json_object(proc.stdout, required_any=("Provider", "provider", "Model", "model"))
+    if not data:
+        return None
+    provider = data.get("Provider") or data.get("provider")
+    model = data.get("Model") or data.get("model")
+    thinking = data.get("Thinking") or data.get("thinking")
+    if not provider or not model:
+        return None
+    entry = {"label": "author", "provider": provider, "model": model}
+    if thinking:
+        entry["thinking"] = thinking
+    entry.setdefault("mode", PROVIDER_MODES.get(provider))
+    return entry
+
+
+def build_prompt(entry: dict, target: str, depth: str, out_path: Path) -> str:
+    """Prompt for one fresh-context reviewer model."""
+    skill = "/skill:ce-code-review" if entry["provider"] == "pi" else "/ce-code-review"
+    depth_token = " depth:full" if depth == "full" else ""
+    return (
+        f"{skill} {target} mode:agent{depth_token}\n\n"
+        "This is an independent, report-only review in a fresh context: do not "
+        "edit files, do not apply fixes, and do not run the cross-model peer "
+        "pass — use only this model.\n\n"
+        "When you are completely finished, write your final JSON response "
+        "(the mode:agent receipt object) verbatim to this absolute path: "
+        f"{out_path}\n"
+    )
+
+
+def start_review(entry: dict, repo: Path, target: str, depth: str, out_path: Path) -> dict:
+    prompt = build_prompt(entry, target, depth, out_path)
+    cmd = [
+        "paseo", "run", "--no-wait", "--json",
+        "--cwd", str(repo),
+        "--title", f"Cross review ({entry['label']}): {target}"[:100],
+        "--provider", entry["provider"],
+        "--model", entry["model"],
+    ]
+    if entry.get("thinking"):
+        cmd += ["--thinking", str(entry["thinking"])]
+    if entry.get("mode"):
+        cmd += ["--mode", str(entry["mode"])]
+    cmd.append(prompt)
+    started = time.monotonic()
+    proc = run(cmd, timeout=90, env=paseo_env())
+    data = parse_json_object(proc.stdout) or parse_json_object(proc.stderr)
+    if proc.returncode != 0 or not data or not data.get("agentId"):
+        detail = (proc.stderr or proc.stdout).strip()[-800:]
+        return {"ok": False, "error": detail or f"paseo run exit {proc.returncode}",
+                "entry": entry, "started": started, "out_path": out_path}
+    return {"ok": True, "agentId": data["agentId"], "entry": entry,
+            "started": started, "out_path": out_path}
+
+
+def stop_agent(agent_id: str) -> None:
+    try:
+        run(["paseo", "stop", agent_id], timeout=30, env=paseo_env())
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def wait_review(job: dict, timeout_s: float) -> dict:
+    remaining = max(1, int(timeout_s - (time.monotonic() - job["started"])))
+    agent_id = job["agentId"]
+    try:
+        proc = run(
+            ["paseo", "wait", agent_id, "--timeout", str(remaining), "--json"],
+            timeout=remaining + 30, env=paseo_env(),
+        )
+    except subprocess.TimeoutExpired:
+        stop_agent(agent_id)
+        return {"ok": False, "error": f"timed out after {int(timeout_s)}s"}
+    data = parse_json_object(proc.stdout or proc.stderr, required_any=("status", "agentId"))
+    status = (data or {}).get("status")
+    if proc.returncode != 0 or status not in ("idle", "completed"):
+        stop_agent(agent_id)
+        detail = ((data or {}).get("message") or proc.stderr or proc.stdout or "").strip()[-800:]
+        return {"ok": False, "error": f"wait failed (status={status or 'unknown'}): {detail}",
+                "wait": data}
+    return {"ok": True, "wait": data, "elapsed": time.monotonic() - job["started"]}
+
+
+def activity_tail(text: str) -> str:
+    """Last assistant text from Paseo's plain activity lines."""
+    lines = (text or "").splitlines()
+    cut = 0
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            cut = index + 1
+    return "\n".join(lines[cut:]).strip()
+
+
+def collect_result(job: dict, wait_result: dict) -> str:
+    """Prefer the result file; fall back to the wait message, then Paseo logs."""
+    out_path = job["out_path"]
+    if out_path.exists():
+        try:
+            text = out_path.read_text(errors="replace").strip()
+            if text:
+                return text
+        except OSError:
+            pass
+    wait_text = activity_tail(((wait_result.get("wait") or {}).get("message")) or "")
+    if wait_text:
+        if parse_review_json(wait_text):
+            return wait_text
+    try:
+        proc = run(["paseo", "logs", job["agentId"]], timeout=60, env=paseo_env())
+        logs_text = activity_tail(proc.stdout)
+        if logs_text:
+            return logs_text
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return wait_text
+
+
+def render_review(review: dict, heading: str | None = None) -> str:
+    lines: list[str] = []
+    if heading:
+        lines.append(f"## {heading}")
+        lines.append("")
+    model_id = f"{review['provider']}/{review['model']}"
+    thinking = f", thinking {review['thinking']}" if review.get("thinking") else ""
+    lines.append(f"- Reviewer: **{review['label']}** — {model_id}{thinking}")
+    if review.get("agent_id"):
+        lines.append(f"- Paseo agent: `{review['agent_id']}`")
+    parsed = review.get("parsed") or {}
+    if parsed:
+        coverage = parsed.get("coverage") or {}
+        findings = parsed.get("findings") or []
+        lines.append(
+            f"- Verdict: {parsed.get('verdict') or '?'} · depth: {coverage.get('depth') or '-'} · "
+            f"findings: {len(findings)} · {int(review.get('elapsed_s') or 0)}s"
+        )
+        lines.append("")
+        if findings:
+            lines.append("| # | Sev | Location | Finding | Confidence |")
+            lines.append("|---|-----|----------|---------|------------|")
+            for index, finding in enumerate(findings, 1):
+                file = str(finding.get("file") or "?").lstrip("./")
+                line_no = finding.get("line") or 0
+                location = f"`{file}:{line_no}`" if finding.get("file") else "?"
+                title = str(finding.get("title") or "(untitled)").replace("|", "\\|")
+                confidence = finding.get("confidence")
+                lines.append(
+                    f"| {index} | {finding.get('severity') or '?'} | {location} | {title} | "
+                    f"{confidence if confidence is not None else '-'} |"
+                )
+            lines.append("")
+            for index, finding in enumerate(findings, 1):
+                why = str(finding.get("why_it_matters") or "").strip()
+                if why:
+                    lines.append(f"{index}. {why}")
+            lines.append("")
+        else:
+            lines.append("No findings reported.")
+    else:
+        lines.append(f"- Status: **{review['status']}** — {review.get('error') or ''}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def list_models(config: dict, catalog: dict | None = None) -> int:
+    models = config.get("models") or {}
+    default = config.get("default") or "ds"
+    catalog = catalog or {}
+    print("Configured aliases (track the latest matching model from Paseo's live catalog):")
+    for key in sorted(models):
+        entry = models[key]
+        star = " (default)" if key == default else ""
+        if entry.get("match"):
+            desc = f"latest '{entry.get('match')}'"
+            if entry.get("provider"):
+                desc += f" on {entry.get('provider')}"
+            try:
+                resolved = _resolve_family_alias(key, entry, catalog) if catalog else None
+            except ValueError as exc:
+                print(f"  {key:<6} {desc}{star} — {exc}")
+                continue
+            if resolved:
+                print(f"  {key:<6} {desc} -> {resolved['provider']}/{resolved['model']}{star}"
+                      f"  thinking={resolved.get('thinking') or '-'}")
+            else:
+                print(f"  {key:<6} {desc}{star}  [Paseo catalog unavailable]")
+        else:
+            print(f"  {key:<6} pinned {entry.get('provider')}/{entry.get('model')}"
+                  f"{star}  thinking={entry.get('thinking') or '-'}")
+    print("Friendly aliases: ds/deepseek/deep-sea, sol/seoul/soul, opus, fable, astra")
+    print(f"No model given: uses '{default}'; if that matches the author model, the first other configured model is used.")
+    print("Any Paseo model can also be passed by id or provider/model[:thinking].")
+    if catalog:
+        print("\nAll available Paseo models:")
+        for provider in sorted(catalog):
+            entries = sorted(catalog[provider], key=lambda m: m.get("id") or "")
+            print(f"  {provider} ({len(entries)}):")
+            for model in entries:
+                model_id = model.get("id") or "?"
+                default_th = model.get("defaultThinkingOptionId")
+                suffix = f"  default_thinking={default_th}" if default_th else ""
+                print(f"    {model_id}{suffix}")
+    else:
+        print("\n(paseo model catalog unavailable — alias only)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cross-review",
+        description="Run CE code review with ONE different model in a fresh Paseo agent.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples:
+  cross-review                       # latest PR, default model (or next model if that is the author model)
+  cross-review opus 330              # model and PR in any order
+  cross-review 330 opus
+  cross-review ds                    # model only -> latest PR
+  cross-review 330                   # PR only -> default model
+  cross-review 330 --also-self       # also run a fresh author-model review
+  cross-review https://github.com/owner/repo/pull/330
+  cross-review base:origin/main --repo /path/to/repo
+""",
+    )
+    parser.add_argument("tokens", nargs="*", help="[MODEL] [TARGET] in any order; either/both optional (e.g. opus 330, 330 opus, ds)")
+    parser.add_argument("-m", "--model", help="any Paseo model id, provider/model[:thinking], or alias (ds, sol, opus, fable, astra)")
+    parser.add_argument("--also-self", action="store_true", help="also run a fresh review with the author model")
+    parser.add_argument("--repo", help="repository to review (default: git root of the current directory)")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG), help=f"config path (default {DEFAULT_CONFIG})")
+    parser.add_argument("--author", help="author model override (provider/model[:thinking])")
+    parser.add_argument("--timeout", type=int, help="timeout in minutes (default: config or 45)")
+    parser.add_argument("--depth", choices=["auto", "full"], default=None)
+    parser.add_argument("--state-dir", default=str(DEFAULT_STATE))
+    parser.add_argument("--json", action="store_true", help="print the raw receipt JSON")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan without spawning an agent")
+    parser.add_argument("--list", action="store_true", help="show available models and exit")
+    args = parser.parse_args(argv)
+
+    config = load_config(Path(args.config).expanduser())
+    catalog = load_catalog() if shutil.which("paseo") else {}
+    if args.list:
+        return list_models(config, catalog)
+
+    repo_part = Path(args.repo).expanduser() if args.repo else None
+    if repo_part is None:
+        proc = run(["git", "rev-parse", "--show-toplevel"], timeout=15)
+        if proc.returncode != 0:
+            print("cross-review: not inside a git repository; pass --repo", file=sys.stderr)
+            return 2
+        repo_part = Path(proc.stdout.strip())
+    repo = repo_part.resolve()
+    if not repo.is_dir():
+        print(f"cross-review: repo not found: {repo}", file=sys.stderr)
+        return 2
+
+    # Author = the model whose Paseo session called us (for default selection and --also-self).
+    author: dict | None = None
+    if args.author:
+        try:
+            author = resolve_model(args.author, config, catalog)
+        except ValueError as exc:
+            print(f"cross-review: {exc}", file=sys.stderr)
+            return 2
+    else:
+        author = detect_author()
+
+    try:
+        model_choice, target = split_tokens(args.tokens, config, args.model, catalog)
+    except ValueError as exc:
+        print(f"cross-review: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        external = choose_model(config, model_choice, author, catalog)
+    except ValueError as exc:
+        print(f"cross-review: {exc}", file=sys.stderr)
+        return 2
+
+    if not target:
+        latest = find_latest_pr(repo)
+        if not latest or not latest.get("number"):
+            print("cross-review: no target given and no PR found; pass a PR number/URL or branch", file=sys.stderr)
+            return 2
+        target = str(latest.get("url") or latest["number"])
+        print(f"cross-review: using {latest.get('source', 'latest PR')}: PR #{latest['number']} "
+              f"{latest.get('title', '')}".rstrip(), file=sys.stderr)
+
+    timeout_min = args.timeout or int(config.get("timeout_min") or 45)
+    depth = args.depth or config.get("depth") or "auto"
+    timeout_s = timeout_min * 60
+
+    reviews_to_run: list[tuple[str, dict]] = [("exterior", external)]
+    if args.also_self:
+        if author and not (author["provider"] == external["provider"] and author["model"] == external["model"]):
+            author.setdefault("mode", PROVIDER_MODES.get(author["provider"]))
+            reviews_to_run.insert(0, ("self", author))
+        elif not author:
+            print("cross-review: --also-self requested but no author model detected; running only the exterior review",
+                  file=sys.stderr)
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", target).strip("-")[:40] or "review"
+    state_dir = Path(args.state_dir).expanduser() / f"{stamp}-{slug}"
+
+    if args.dry_run:
+        print(f"cross-review plan — target: {target}  repo: {repo}")
+        print(f"  timeout: {timeout_min} min  depth: {depth}  state: {state_dir}")
+        for kind, entry in reviews_to_run:
+            out_path = state_dir / f"raw-{safe_name(entry['label'])}.txt"
+            mode = f" mode={entry['mode']}" if entry.get("mode") else ""
+            print(f"  - {kind}: {entry['label']} — {entry['provider']}/{entry['model']}"
+                  f" thinking={entry.get('thinking') or '-'}{mode}")
+            print("      prompt: " + build_prompt(entry, target, depth, out_path).replace("\n", " "))
+        return 0
+
+    if shutil.which("paseo") is None:
+        print("cross-review: paseo is not on PATH", file=sys.stderr)
+        return 2
+
+    state_dir.mkdir(parents=True, exist_ok=True)
+    jobs: list[tuple[str, dict]] = []
+    for kind, entry in reviews_to_run:
+        out_path = state_dir / f"raw-{safe_name(entry['label'])}.txt"
+        job = start_review(entry, repo, target, depth, out_path)
+        job["kind"] = kind
+        jobs.append((kind, job))
+        print(f"cross-review: started {kind} review — {entry['label']} "
+              f"({entry['provider']}/{entry['model']}) -> {job.get('agentId') or job.get('error')}",
+              file=sys.stderr)
+
+    reviews: list[tuple[str, dict]] = []
+    for kind, job in jobs:
+        entry = job["entry"]
+        if not job.get("ok"):
+            reviews.append((kind, {
+                "label": entry["label"], "provider": entry["provider"],
+                "model": entry["model"], "thinking": entry.get("thinking"),
+                "status": "start-failed", "error": job.get("error"),
+                "elapsed_s": 0, "agent_id": None, "parsed": None,
+            }))
+            continue
+        wait = wait_review(job, timeout_s)
+        elapsed = time.monotonic() - job["started"]
+        if not wait.get("ok"):
+            reviews.append((kind, {
+                "label": entry["label"], "provider": entry["provider"],
+                "model": entry["model"], "thinking": entry.get("thinking"),
+                "status": "failed", "error": wait.get("error"),
+                "elapsed_s": elapsed, "agent_id": job["agentId"], "parsed": None,
+            }))
+            print(f"cross-review: {kind} review failed: {wait.get('error')}", file=sys.stderr)
+            continue
+        text = collect_result(job, wait)
+        try:
+            job["out_path"].write_text(text + "\n")
+        except OSError:
+            pass
+        parsed = parse_review_json(text)
+        review = {
+            "label": entry["label"], "provider": entry["provider"],
+            "model": entry["model"], "thinking": entry.get("thinking"),
+            "status": "ok" if parsed is not None else "no-json",
+            "error": None if parsed is not None else (text.strip()[-600:] or "no output"),
+            "elapsed_s": elapsed, "agent_id": job["agentId"], "parsed": parsed,
+        }
+        reviews.append((kind, review))
+        print(f"cross-review: {kind} review done ({review['status']}, {int(elapsed)}s)",
+              file=sys.stderr)
+
+    result = {
+        "target": target,
+        "repo": str(repo),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "state_dir": str(state_dir),
+        "reviews": [dict(review, kind=kind) for kind, review in reviews],
+    }
+    (state_dir / "cross-review.json").write_text(json.dumps(result, indent=2) + "\n")
+
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        if len(reviews) == 1:
+            kind, review = reviews[0]
+            print(f"# Cross review — {target}")
+            print(f"- Repo: `{repo}`")
+            print(f"- Artifacts: `{state_dir}`")
+            print()
+            sys.stdout.write(render_review(review))
+        else:
+            print(f"# Cross review — {target}")
+            print(f"- Repo: `{repo}`")
+            print(f"- Artifacts: `{state_dir}`")
+            print()
+            for kind, review in reviews:
+                sys.stdout.write(render_review(review, "Self review" if kind == "self" else "Exterior review"))
+                print()
+    (state_dir / "cross-review.md").write_text(
+        "\n".join(render_review(r, None if len(reviews) == 1 else ("Self review" if k == "self" else "Exterior review"))
+                  for k, r in reviews) + "\n"
+    )
+
+    ok = sum(1 for _, review in reviews if review["status"] == "ok")
+    print(f"cross-review: {ok}/{len(reviews)} review(s) produced a report; artifacts in {state_dir}",
+          file=sys.stderr)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
